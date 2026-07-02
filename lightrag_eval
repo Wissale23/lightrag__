@@ -1,0 +1,167 @@
+import os
+import asyncio
+from lightrag import LightRAG, QueryParam
+from lightrag.llm.ollama import ollama_model_complete, ollama_embed
+from lightrag.utils import EmbeddingFunc, logger, set_verbose_debug
+from lightrag.operate import _build_query_context
+from lightrag.rerank import RerankModel, jina_rerank
+
+
+WORKING_DIR = "/Users/wissalezegzaoui/Desktop/ollama_qwen"
+
+if not os.path.exists(WORKING_DIR):
+    os.makedirs(WORKING_DIR)
+
+# reranking function
+
+rerank_model = RerankModel(
+        rerank_func= jina_rerank,
+        kwargs={
+            "model": "jina-reranker-v1-base-en",
+            "api_key": os.environ["JINA_API_KEY"],
+            "base_url": "https://api.jina.ai/v1/rerank"
+        }
+    )
+
+
+OLLAMA_BASE_URL = "http://ese-vm-127.ese.ic.ac.uk:8080/ollama"
+OLLAMA_API_KEY = os.environ["OLLAMA_API_KEY"]
+
+async def wrapped_ollama_complete(prompt, system_prompt=None, history_messages=[], **kwargs):
+    kwargs["host"] = OLLAMA_BASE_URL
+    kwargs["api_key"] = OLLAMA_API_KEY
+    return await ollama_model_complete(
+        prompt,
+        system_prompt=system_prompt,
+        history_messages=history_messages,
+        **kwargs
+    )
+    
+    
+rag = LightRAG(
+    working_dir= WORKING_DIR,
+    llm_model_func = wrapped_ollama_complete,
+    llm_model_name="gemma3n:latest",
+    embedding_func=EmbeddingFunc(
+            embedding_dim=768,
+            max_token_size=8192,
+            func=lambda texts: ollama_embed(texts,embed_model="nomic-embed-text:latest"),
+    ),
+    rerank_model_func = rerank_model.rerank
+)
+
+
+
+with open("/Users/wissalezegzaoui/Desktop/lightrag_pyy/new_notes_1.md") as f:
+
+#with open("new_notes_1.md") as f:
+    rag.insert(f.read())
+
+
+#prompt = "What is the relationship between electric field lines and electric fields?"
+prompt = "When do we have to sum Coulomb forces and electric fields?"
+#prompt = "What is electric charge and what is Coulomb’s law?"
+'''
+    # Perform naive search
+print("\n=====================")
+print("Query mode: naive")
+print("=====================")
+resp = rag.query(question, param=QueryParam(mode="naive"))
+print(resp)
+
+# Perform local search
+print("\n=====================")
+print("Query mode: local")
+print("=====================")
+resp = rag.query(question,param=QueryParam(mode="local"))
+print(resp)
+
+# Perform global search
+print("\n=====================")
+print("Query mode: global")
+print("=====================")
+resp = rag.query(question,param=QueryParam(mode="global"))
+print(resp)
+
+'''
+
+# Perform hybrid search
+print("\n=====================")
+print("Query mode: hybrid")
+print("=====================")
+
+resp = rag.query(prompt,param=QueryParam(mode="global"))
+print(resp)
+
+from ragas.dataset_schema import SingleTurnSample
+from ragas.metrics._factual_correctness import FactualCorrectness
+
+#expected_response = "Atomic particles - electrons and protons - possess a property called electric charge that determines the magnitude and direction of the force between them. The electron charge is given the label 'negative', proton charge is given the label 'positive'. Similarly charged particles repel, dissimilar charges attract. In SI units, charge is measured in Coulombs (C). The charge on an electron is $-1.602 \times 10^{-19} \mathrm{C}$ and the charge on a proton is $+1.602 \times 10^{-19} \mathrm{C}$. Electric charge is therefore in multiples of $1.602 \times 10^{-19} \mathrm{C}$. Coulomb’s law describes the force between two point charges: they exert equal and opposite forces on each other that are directly proportional to the product of their charges $q_1 q_2$, inversely proportional to the square of the distance $r^2$ between them, and act along the straight line connecting them. Mathematically: $F = \frac{q_1 q_2}{4 \pi \varepsilon_r \varepsilon_0 r^2} \hat{r}$. $F$ is the electric force vector, $q_1$ and $q_2$ are the two point charges, $\varepsilon_0$ is the permittivity of free space ($\approx 8.854 \times 10^{-12} \ \mathrm{F/m}$), $\varepsilon_r$ is the relative permittivity of the medium, $r$ is the distance between the charges, $\hat{r}$ is the unit vector pointing from one charge to the other."
+
+#expected_response = "Electric field lines are a visual tool used to represent electric fields, showing the direction and relative strength of the electric field at different points in space. These lines are always tangent to the electric field vector at any given point, meaning the field follows the path of the lines. Since the electric field has only one direction at any point, the lines never intersect, except at points where the field strength is zero. The lines originate from positive charges and terminate at negative charges, indicating the direction of the force a positive test charge would experience. The density of the lines indicates the magnitude of the electric field: closer lines mean a stronger field, while wider spacing represents a weaker field. Although there is no fixed mathematical rule linking line spacing to exact field strength in diagrams, the spacing is used to qualitatively show relative strength. For example, in 2D diagrams, the line spacing does not necessarily follow the physical \$r^2\$ dependence of field strength, but this simplification helps in visual representation. A more accurate depiction would require 3D spacing that follows the actual field behavior, which is much harder to draw."
+
+expected_response = "If we have more than one charge acting on a test charge, their Coulomb forces sum vectorially - ie forces sum linearly. This implies the same therefore for electric field."
+
+sample = SingleTurnSample(
+    response=resp,
+    reference=expected_response
+)
+'''
+from ragas.llms import LangchainLLMWrapper
+from langchain_ollama import ChatOllama
+
+llm = ChatOllama(model="gemma3n:latest", temperature=0)
+evaluator_llm = LangchainLLMWrapper(llm)
+
+async def main_1():
+    scorer = FactualCorrectness(llm=evaluator_llm, mode = "F1")
+    score = await scorer.single_turn_ascore(sample)
+    print("Factual correctness:", score)
+
+# Run it
+asyncio.run(main_1())
+
+
+
+from ragas.metrics import SemanticSimilarity
+from ragas.embeddings import LangchainEmbeddingsWrapper
+from langchain.embeddings import OllamaEmbeddings  # assuming you use nomic via Ollama
+
+embedding_model = OllamaEmbeddings(model="nomic-embed-text")  # This runs locally with Ollama
+
+
+embedding_wrapper = LangchainEmbeddingsWrapper(embedding_model)
+
+
+scorer = SemanticSimilarity(embeddings=embedding_wrapper)
+
+async def main():
+    score = await scorer.single_turn_ascore(sample)
+    print(f"Semantic similarity score: {score}")
+
+asyncio.run(main())
+
+
+from ragas.dataset_schema import SingleTurnSample
+from ragas.metrics import BleuScore
+
+
+scorer = BleuScore()
+async def main():
+    score = await scorer.single_turn_ascore(sample)
+    print(f"BLEU score: {score}")
+
+asyncio.run(main())
+'''
+
+from ragas.dataset_schema import SingleTurnSample
+from ragas.metrics._string import NonLLMStringSimilarity
+
+
+
+scorer = NonLLMStringSimilarity()
+async def main():
+    score = await scorer.single_turn_ascore(sample)
+    print(f"non llm string similarity score: {score}")
+
+asyncio.run(main())
